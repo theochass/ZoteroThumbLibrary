@@ -5,14 +5,32 @@ var LibraryGridModel = {
     return items.filter(item => item.id && !item.isAnnotation?.()
       && (!item.parentItemID || !ids.has(item.parentItemID)));
   },
-  layout(count, width, size, scrollTop, height) {
-    let gap = 16, padding = 20;
+  // Thumbnail cell width in CSS pixels. Previews are rendered up to 800 px, so
+  // the largest cell remains sharp on a 2x display.
+  minSize: 80, maxSize: 400, defaultSize: 172,
+  clampSize(value) {
+    value = Number(value);
+    if (!Number.isFinite(value) || value <= 0) value = this.defaultSize;
+    return Math.max(this.minSize, Math.min(this.maxSize, value));
+  },
+  // Wheel and trackpad zoom are multiplicative, so equal gestures give equal
+  // visual steps at every size. Gecko reports a macOS pinch as ctrl+wheel in
+  // pixel mode with deltaY = -100 per unit of magnification, already in log
+  // space; a held modifier with ordinary scrolling moves much farther per event.
+  zoomFactor(deltaY, deltaMode, pinch) {
+    let pixels = deltaMode === 1 ? deltaY * 20 : deltaMode === 2 ? deltaY * 400 : deltaY;
+    let step = -pixels * (pinch && deltaMode === 0 ? 0.01 : 0.003);
+    return Math.exp(Math.max(-0.3, Math.min(0.3, step)));
+  },
+  layout(count, width, size, scrollTop, height, captions = true) {
+    // Without captions each card is a bare square cell in a tighter grid.
+    let gap = captions ? 16 : 12, padding = captions ? 20 : 16;
     let columns = Math.max(1, Math.floor((width - padding * 2 + gap) / (size + gap)));
     // Grow cards continuously with the slider instead of stretching each row to
     // fill its width, which kept card widths fixed then jumped at column changes.
-    let cellWidth = Math.max(100, Math.min(size, width - padding * 2));
+    let cellWidth = Math.max(64, Math.min(size, width - padding * 2));
     let left = Math.max(padding, (width - columns * cellWidth - (columns - 1) * gap) / 2);
-    let rowHeight = size + 100;
+    let rowHeight = size + (captions ? 100 : gap);
     let rows = Math.ceil(count / columns);
     let first = Math.max(0, Math.floor(scrollTop / rowHeight) - 2);
     let last = Math.min(rows, Math.ceil((scrollTop + height) / rowHeight) + 2);
@@ -31,9 +49,25 @@ var LibraryGridModel = {
     let top = layout.padding + Math.floor(index / layout.columns) * layout.rowHeight;
     return { index, offset: top - scrollTop };
   },
+  // Anchor the point under the pointer: the card there, and how far down its
+  // row the pointer is. Zooming then keeps that row under the pointer instead of
+  // pinning the top of the viewport.
+  captureAnchorAt(layout, scrollTop, count, x, y) {
+    if (!layout || !count) return null;
+    let rows = Math.ceil(count / layout.columns);
+    let position = (scrollTop + y - layout.padding) / layout.rowHeight;
+    let row = Math.max(0, Math.min(rows - 1, Math.floor(position)));
+    let fraction = Math.max(0, Math.min(1, position - row));
+    let column = Math.max(0, Math.min(layout.columns - 1,
+      Math.floor((x - layout.left) / (layout.cellWidth + layout.gap))));
+    let index = Math.min(count - 1, row * layout.columns + column);
+    // Outside the rows the anchored point is clamped, so record where it really is.
+    return { index, fraction, offset: layout.padding + (row + fraction) * layout.rowHeight - scrollTop };
+  },
   restoreAnchor(anchor, layout, viewportHeight) {
     if (!anchor) return 0;
-    let top = layout.padding + Math.floor(anchor.index / layout.columns) * layout.rowHeight;
+    let top = layout.padding
+      + (Math.floor(anchor.index / layout.columns) + (anchor.fraction || 0)) * layout.rowHeight;
     return Math.max(0, Math.min(top - anchor.offset, Math.max(0, layout.height - viewportHeight)));
   },
   selection(ids, selected, target, anchor, toggle, range) {

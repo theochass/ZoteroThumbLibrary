@@ -9,12 +9,19 @@ var LibraryThumbnails = class LibraryThumbnails {
    * No attachment, annotation, database, or file is modified by this renderer.
    */
   constructor({ Zotero, window, rendererURL, maxEntries = 160, maxCacheBytes = 12 * 1024 * 1024,
-    diskCache = true, maxDiskEntries = 2000, maxDiskBytes = Infinity, maxConcurrentRenders = 3 }) {
+    diskCache = true, maxDiskEntries = 2000, maxDiskBytes = Infinity, maxConcurrentRenders = 3,
+    previewSize = 800, maxQueuedJobs = 4096 }) {
     this.Zotero = Zotero;
     this.window = window;
     this.rendererURL = rendererURL || "chrome://library-icon-view/content/thumbnail-renderer.html";
     this.maxEntries = maxEntries;
     this.maxCacheBytes = maxCacheBytes;
+    // Longest side of a preview in pixels: the largest grid cell (400 CSS px)
+    // at 2x. It is part of the disk-cache key, so changing it regenerates previews.
+    this.previewSize = previewSize;
+    // A dense grid without captions can mount several hundred cards at once.
+    // Offscreen jobs are pruned by setVisibleItems(), so this only bounds other callers.
+    this.maxQueuedJobs = maxQueuedJobs;
     this._cache = new Map();
     this._cacheBytes = 0;
     this._pending = new Map();
@@ -46,7 +53,8 @@ var LibraryThumbnails = class LibraryThumbnails {
     this._diskWrites = 0;
     this._diskWriteSequence = 0;
     this._diskNonce = Date.now().toString(36) + Math.random().toString(36).slice(2);
-    this._maxPNGBytes = 2 * 1024 * 1024;
+    // An 800 px photograph can exceed 2 MiB as a lossless PNG.
+    this._maxPNGBytes = 6 * 1024 * 1024;
   }
 
   /** A display hint for scroll-back; get() still validates the source file. */
@@ -125,7 +133,7 @@ var LibraryThumbnails = class LibraryThumbnails {
       // a different card's request or start a duplicate render in another lane.
       let job = this._pending.get(key);
       // The UI should request only visible cards. This cap also protects other callers.
-      if (!job && this._queue.length + this._diskQueue.length >= 160) return null;
+      if (!job && this._queue.length + this._diskQueue.length >= this.maxQueuedJobs) return null;
       let resolve;
       const promise = new Promise(done => { resolve = done; });
       const consumer = { requestedItemID, visibleOnly, resolve };
@@ -310,8 +318,8 @@ var LibraryThumbnails = class LibraryThumbnails {
           const options = Components.utils.cloneInto({
             ...(localPDF ? { path: job.path, size: job.sourceSize } : { bytes }),
             mime,
-            maxWidth: 360,
-            maxHeight: 480
+            maxWidth: this.previewSize,
+            maxHeight: this.previewSize
           }, rendererWindow);
           const result = await renderer.render(options);
           if (!result || !eligible()) return null;
@@ -374,7 +382,7 @@ var LibraryThumbnails = class LibraryThumbnails {
 
   _diskPath(key) {
     if (!this._diskDirectory) return null;
-    const digest = this.Zotero.Utilities.Internal.md5("v1|360x480|" + key);
+    const digest = this.Zotero.Utilities.Internal.md5(`v1|${this.previewSize}x${this.previewSize}|` + key);
     return this._diskDirectory + "/" + digest + ".png";
   }
 
@@ -420,7 +428,7 @@ var LibraryThumbnails = class LibraryThumbnails {
       if (offset === 8) {
         if (type !== "IHDR" || length !== 13) return null;
         const width = read32(offset + 8), height = read32(offset + 12);
-        if (!width || width > 360 || !height || height > 480) return null;
+        if (!width || width > this.previewSize || !height || height > this.previewSize) return null;
         dimensions = { width, height };
       }
       if (type === "IDAT") hasData = true;

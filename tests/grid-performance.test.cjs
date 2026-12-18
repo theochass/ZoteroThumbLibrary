@@ -5,7 +5,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 const model = require("../model.js");
 
-function fixture({ width = 900, height = 600, count = 1000 } = {}) {
+function fixture({ width = 900, height = 600, count = 1000, prefs = {} } = {}) {
+  prefs = new Map(Object.entries(prefs));
   const frames = new Map();
   let frameID = 0;
   const stats = { created: 0, previews: 0, previewIDs: [], styles: 0, visibleUpdates: 0, motions: 0,
@@ -19,7 +20,7 @@ function fixture({ width = 900, height = 600, count = 1000 } = {}) {
     matchMedia() { return { matches: false }; }
   };
   const scope = vm.createContext({ LibraryGridModel: model,
-    Zotero: { Prefs: { get() {}, set() {} }, debug() {} },
+    Zotero: { Prefs: { get: name => prefs.get(name), set: (name, value) => { prefs.set(name, value); } }, debug() {} },
     Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 } } },
     LibraryThumbnails: class { peek() {} destroy() {} setVisibleItems() { stats.visibleUpdates++; } }
   });
@@ -63,7 +64,7 @@ function fixture({ width = 900, height = 600, count = 1000 } = {}) {
   };
   controller.updateCard = card => { card._previewEpoch = controller.previewEpoch; };
   controller.loadThumbnail = card => { stats.previews++; stats.previewIDs.push(card._itemID); card._previewReady = true; };
-  return { controller, stats, window, frames, flushFrame() {
+  return { controller, stats, window, frames, prefs, flushFrame() {
     const callbacks = [...frames.values()]; frames.clear();
     for (const callback of callbacks) callback();
   } };
@@ -451,4 +452,189 @@ test("preview refresh retains a decoded image until its replacement decodes, but
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(child, card._placeholder);
   assert.equal(card._placeholder.lastChild.textContent, "No local preview");
+});
+
+function wheel(options = {}) {
+  return { deltaY: -10, deltaMode: 0, ctrlKey: true, metaKey: false, clientX: 450, clientY: 300, timeStamp: 1000,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...options };
+}
+
+function zoomFixture(options) {
+  const result = fixture(options);
+  const { controller } = result;
+  controller.viewport.getBoundingClientRect = () => ({ left: 0, top: 0 });
+  controller.slider = { value: String(controller.size) };
+  const attributes = new Map();
+  controller.root = { setAttribute(name, value) { attributes.set(name, value); } };
+  controller.captionButton = { setAttribute() {} };
+  return { ...result, attributes };
+}
+
+// The row of the card and how far down that row the pointer's y falls.
+function pointAt(controller, id, y) {
+  const index = controller.items.findIndex(item => item.id === id);
+  const { layout } = controller;
+  const top = layout.padding + Math.floor(index / layout.columns) * layout.rowHeight - controller.viewport.scrollTop;
+  return (y - top) / layout.rowHeight;
+}
+
+test("ordinary scrolling is left alone; a pinch or modifier scroll zooms and is cancelled", () => {
+  const { controller, flushFrame } = zoomFixture();
+  controller.render();
+  const plain = wheel({ ctrlKey: false });
+  controller.onWheel(plain);
+  assert.equal(plain.defaultPrevented, undefined, "plain wheel events must keep scrolling the grid");
+  assert.equal(controller.size, 172);
+  const pinch = wheel({ deltaY: -10 });
+  controller.onWheel(pinch);
+  assert.equal(pinch.defaultPrevented, true);
+  assert.equal(pinch.stopped, true);
+  assert.equal(controller.size, Math.round(172 * Math.exp(0.1)));
+  assert.equal(controller.slider.value, controller.size, "the slider follows gesture zoom");
+  flushFrame();
+  const before = controller.size;
+  controller.onWheel(wheel({ ctrlKey: false, metaKey: true, deltaY: 40, timeStamp: 3000 }));
+  assert.ok(controller.size < before, "scrolling down with Command held zooms out");
+  const sideways = wheel({ deltaY: 0, deltaX: 30, timeStamp: 5000 });
+  const size = controller.size;
+  controller.onWheel(sideways);
+  assert.equal(sideways.defaultPrevented, true, "a held modifier never scrolls or triggers native zoom");
+  assert.equal(controller.size, size);
+  controller.enabled = false;
+  const disabled = wheel({ timeStamp: 7000 });
+  controller.onWheel(disabled);
+  assert.equal(disabled.defaultPrevented, undefined);
+});
+
+test("gesture zoom keeps the card under the pointer in place across column changes and back", () => {
+  const { controller, flushFrame } = zoomFixture();
+  controller.viewport.scrollTop = 3059;
+  controller.render();
+  const scrollTop = controller.viewport.scrollTop;
+  const columns = new Set([controller.layout.columns]);
+  const anchor = controller.captureAnchorAt(450, 300);
+  const fraction = pointAt(controller, anchor.id, 300);
+  let time = 1000;
+  for (let step = 0; step < 12; step++) {
+    controller.onWheel(wheel({ deltaY: -6, timeStamp: time += 16 }));
+    flushFrame();
+    columns.add(controller.layout.columns);
+    assert.ok(Math.abs(pointAt(controller, anchor.id, 300) - fraction) < 1e-9, `zoom in, step ${step}`);
+    assert.ok(controller.cards.has(anchor.id), "the anchored card stays mounted");
+  }
+  assert.ok(columns.size > 1, "the gesture crossed a column breakpoint");
+  assert.ok(controller.size > 300);
+  for (let step = 0; step < 12; step++) {
+    controller.onWheel(wheel({ deltaY: 6, timeStamp: time += 16 }));
+    flushFrame();
+    assert.ok(Math.abs(pointAt(controller, anchor.id, 300) - fraction) < 1e-9, `zoom out, step ${step}`);
+  }
+  assert.equal(controller.size, 172, "small pinch steps accumulate without rounding drift");
+  assert.equal(controller.viewport.scrollTop, scrollTop, "zooming in and back out returns to the same place");
+});
+
+test("a new gesture re-anchors at the pointer, and zoom stops at the size limits", () => {
+  const { controller, flushFrame } = zoomFixture();
+  controller.viewport.scrollTop = 3059;
+  controller.render();
+  controller.onWheel(wheel({ clientY: 100 }));
+  const first = controller.zoomGesture.anchor.id;
+  flushFrame();
+  controller.onWheel(wheel({ clientY: 100, timeStamp: 1100 }));
+  assert.equal(controller.zoomGesture.anchor.id, first, "events of one gesture share one anchor");
+  flushFrame();
+  controller.onWheel(wheel({ clientY: 500, timeStamp: 1200 }));
+  assert.notEqual(controller.zoomGesture.anchor.id, first, "moving the pointer starts a new anchor");
+  flushFrame();
+  const moved = controller.zoomGesture.anchor.id;
+  controller.onWheel(wheel({ clientY: 500, timeStamp: 9000 }));
+  assert.equal(controller.zoomGesture.time, 9000, "a pause starts a new gesture");
+  assert.ok(controller.cards.has(moved));
+  flushFrame();
+  let time = 20000;
+  for (let i = 0; i < 40; i++) { controller.onWheel(wheel({ deltaY: -30, timeStamp: time += 16 })); flushFrame(); }
+  assert.equal(controller.size, model.maxSize);
+  for (let i = 0; i < 80; i++) { controller.onWheel(wheel({ deltaY: 30, timeStamp: time += 16 })); flushFrame(); }
+  assert.equal(controller.size, model.minSize);
+  controller.setSize(5000);
+  assert.equal(controller.size, model.maxSize);
+});
+
+test("hiding titles switches to square cells, keeps the first visible card, and is remembered", () => {
+  const { controller, attributes, stats, prefs, flushFrame } = zoomFixture();
+  controller.viewport.scrollTop = 3059;
+  controller.render();
+  const anchor = controller.captureAnchor();
+  const card = controller.cards.get(anchor.id);
+  const y = card.getBoundingClientRect().y;
+  assert.equal(parseFloat(card.style.height), 172 + 84);
+  controller.setCaptions(true);
+  assert.equal(attributes.size, 0, "setting the current mode does nothing");
+  assert.equal(prefs.size, 0);
+  controller.setCaptions(false);
+  flushFrame();
+  assert.equal(controller.captions, false);
+  assert.equal(prefs.get("libraryIconView.showTitles"), false);
+  assert.equal(attributes.get("data-captions"), "false");
+  assert.equal(controller.cards.get(anchor.id), card, "the same card and its image are kept");
+  assert.equal(parseFloat(card.style.height), 172, "a bare card is a square cell");
+  assert.equal(parseFloat(card.style.width), 172);
+  assert.equal(card.getBoundingClientRect().y, y);
+  assert.ok(stats.motions > 0, "the change of mode animates like a size change");
+  controller.setCaptions(true);
+  flushFrame();
+  assert.equal(prefs.get("libraryIconView.showTitles"), true);
+  assert.equal(attributes.get("data-captions"), "true");
+  assert.equal(parseFloat(card.style.height), 172 + 84);
+  assert.equal(card.getBoundingClientRect().y, y);
+});
+
+test("the saved mode and size are restored, including sizes beyond the former slider range", () => {
+  const hidden = fixture({ prefs: { "libraryIconView.showTitles": false, "libraryIconView.size": 340 } }).controller;
+  assert.equal(hidden.captions, false);
+  assert.equal(hidden.size, 340);
+  hidden.render();
+  assert.equal(hidden.layout.rowHeight, 340 + hidden.layout.gap);
+  const fresh = fixture().controller;
+  assert.equal(fresh.captions, true);
+  assert.equal(fresh.size, 172);
+  assert.equal(fixture({ prefs: { "libraryIconView.size": 99999 } }).controller.size, model.maxSize);
+});
+
+test("a dense grid reflows without measuring and animating every card", () => {
+  const { controller, stats, flushFrame } = zoomFixture({ width: 2400, height: 1400,
+    prefs: { "libraryIconView.showTitles": false, "libraryIconView.size": 80 } });
+  controller.render();
+  assert.ok(controller.cards.size > 160);
+  controller.setSize(84);
+  flushFrame();
+  assert.equal(controller.size, 84);
+  assert.equal(stats.motions, 0);
+});
+
+test("a card carries its title and metadata in the caption, tooltip, and placeholder", () => {
+  const { controller } = fixture();
+  const node = (tag, attrs = {}, text = "") => ({ tag, attrs: { ...attrs }, children: [], style: {}, listeners: [], textContent: text,
+    append(...children) { this.children.push(...children); }, addEventListener(type) { this.listeners.push(type); },
+    setAttribute(name, value) { this.attrs[name] = String(value); }, get lastChild() { return this.children.at(-1); } });
+  controller.el = node;
+  const prototype = Object.getPrototypeOf(controller);
+  controller.describeCard = prototype.describeCard;
+  const fields = { title: "The Swimming Hole", firstCreator: "Eakins", date: "1885-00-00" };
+  const item = { id: 7, getField: name => fields[name] || "" };
+  const card = prototype.createCard.call(controller, item);
+  assert.equal(card.attrs["aria-label"], "The Swimming Hole");
+  assert.equal(card.title, "The Swimming Hole\nEakins · 1885");
+  assert.equal(card._title.textContent, "The Swimming Hole");
+  assert.equal(card._meta.textContent, "Eakins · 1885");
+  assert.equal(card._placeholderTitle.textContent, "The Swimming Hole");
+  assert.equal(card._placeholder.lastChild.textContent, "Loading preview…", "the status line stays last for loadThumbnail");
+  assert.deepEqual(card.children.map(child => child.attrs.class), ["ziv-preview", "ziv-caption"]);
+  fields.title = "Swimming"; fields.firstCreator = ""; fields.date = "";
+  prototype.updateCard.call(controller, card, item);
+  assert.equal(card.title, "Swimming", "no dangling separator without metadata");
+  assert.equal(card._title.textContent, "Swimming");
+  assert.equal(card._meta.textContent, "");
+  assert.equal(card._placeholderTitle.textContent, "Swimming");
+  assert.equal(card._previewReady, false);
 });

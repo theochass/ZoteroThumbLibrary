@@ -22,7 +22,8 @@ var LibraryIconView = class {
     this.pendingAnchor = null;
     this.disposers = [];
     this.enabled = Zotero.Prefs.get("libraryIconView.enabled") !== false;
-    this.size = Math.max(120, Math.min(260, Zotero.Prefs.get("libraryIconView.size") || 172));
+    this.captions = Zotero.Prefs.get("libraryIconView.showTitles") !== false;
+    this.size = Math.round(LibraryGridModel.clampSize(Zotero.Prefs.get("libraryIconView.size")));
     this.engine = new LibraryThumbnails({ Zotero, window, rootURI });
   }
 
@@ -57,18 +58,29 @@ var LibraryIconView = class {
     this.root = this.el("section", { id: "ziv-root", "aria-label": "Library icon view" });
     let header = this.el("div", { class: "ziv-header" });
     this.count = this.el("span", { id: "ziv-count", "aria-live": "polite" });
-    let label = this.el("label", {}, "Size");
-    let slider = this.el("input", { type: "range", min: 120, max: 260, value: this.size, "aria-label": "Thumbnail size" });
-    label.append(slider);
-    header.append(this.count, label);
+    this.captionButton = this.el("button", { id: "ziv-captions", type: "button" });
+    this.captionButton.append(this.icon([["rect", { x: 4, y: 3, width: 12, height: 9, rx: 1.5 }],
+      ["path", { d: "M4 15h12M4 17.5h7" }]]));
+    this.listen(this.captionButton, "click", () => this.setCaptions(!this.captions));
+    let zoom = this.el("label", { class: "ziv-zoom" });
+    zoom.title = "Thumbnail size · pinch or ⌘-scroll over the grid to zoom";
+    let slider = this.slider = this.el("input", { type: "range", min: LibraryGridModel.minSize,
+      max: LibraryGridModel.maxSize, value: this.size, "aria-label": "Thumbnail size" });
+    // Small and large four-cell grids flank the slider in place of a text label.
+    let cells = (origin, size, step) => [0, step].flatMap(x => [0, step].map(y =>
+      ["rect", { x: origin + x, y: origin + y, width: size, height: size, rx: 1 }]));
+    zoom.append(this.icon(cells(5, 4, 6), 14), slider, this.icon(cells(3, 6, 8)));
+    header.append(this.count, this.captionButton, zoom);
     this.listen(slider, "input", () => this.setSize(Number(slider.value)));
     this.listen(slider, "change", () => this.persistSize());
     this.viewport = this.el("div", { id: "ziv-viewport", tabindex: "0", role: "listbox", "aria-label": "Library items", "aria-multiselectable": "true" });
     this.canvas = this.el("div", { id: "ziv-cards" });
     this.viewport.append(this.canvas);
-    this.root.append(header, this.viewport, this.el("div", { class: "ziv-help" }, "Double-click to open · Space for Quick Look · ⌘-click to select several"));
+    this.root.append(header, this.viewport, this.el("div", { class: "ziv-help" }, "Double-click to open · Space for Quick Look · ⌘-click to select several · Pinch or ⌘-scroll to zoom"));
     this.pane.append(this.root);
     this.listen(this.viewport, "scroll", () => this.scheduleRender(), { passive: true });
+    // Not passive: a zoom gesture must cancel Gecko's own handling of the event.
+    this.listen(this.viewport, "wheel", event => this.onWheel(event), { passive: false });
     this.listen(this.viewport, "keydown", event => this.keydown(event));
     this.listen(this.root, "dragover", event => this.onFileDragOver(event));
     this.listen(this.root, "drop", event => this.onFileDrop(event));
@@ -95,7 +107,22 @@ var LibraryIconView = class {
       if (this.enabled && this.root.getClientRects().length) this.pollView();
     }, 1200);
     this.applyMode();
+    this.applyCaptions();
     this.refresh();
+  }
+
+  icon(shapes, size = 18) {
+    let ns = "http://www.w3.org/2000/svg";
+    let svg = this.doc.createElementNS(ns, "svg");
+    for (let [name, value] of Object.entries({ viewBox: "0 0 20 20", width: size, height: size,
+      "aria-hidden": "true", focusable: "false", fill: "none", stroke: "currentColor",
+      "stroke-width": 1.4, "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(name, value);
+    for (let [tag, attrs] of shapes) {
+      let shape = this.doc.createElementNS(ns, tag);
+      for (let [name, value] of Object.entries(attrs)) shape.setAttribute(name, value);
+      svg.append(shape);
+    }
+    return svg;
   }
 
   bindView() {
@@ -163,11 +190,19 @@ var LibraryIconView = class {
     });
   }
 
-  setSize(value) {
-    let size = Math.max(120, Math.min(260, Number(value) || 172));
+  captureAnchorAt(x, y) {
+    let anchor = LibraryGridModel.captureAnchorAt(this.layout, this.viewport.scrollTop, this.items.length, x, y);
+    if (anchor) anchor.id = this.items[anchor.index]?.id;
+    return anchor;
+  }
+
+  setSize(value, anchor = null) {
+    let size = Math.round(LibraryGridModel.clampSize(value));
     if (size === this.size) return;
-    if (!this.pendingAnchor) this.pendingAnchor = this.captureAnchor();
+    if (!this.pendingAnchor) this.pendingAnchor = anchor || this.captureAnchor();
     this.size = size;
+    // The slider follows wheel and trackpad zoom.
+    if (this.slider && Number(this.slider.value) !== size) this.slider.value = size;
     this.sizeDirty = true;
     this.window.clearTimeout(this.sizeTimer);
     this.sizeTimer = this.window.setTimeout(() => this.persistSize(), 150);
@@ -179,6 +214,50 @@ var LibraryIconView = class {
     if (!this.sizeDirty) return;
     this.sizeDirty = false;
     Zotero.Prefs.set("libraryIconView.size", this.size);
+  }
+
+  onWheel(event) {
+    if (this.dead || !this.enabled || !(event.ctrlKey || event.metaKey)) return;
+    // Gecko delivers a macOS trackpad pinch as ctrl+wheel. Cancelling it also
+    // keeps a held modifier from scrolling the grid while it zooms.
+    event.preventDefault(); event.stopPropagation();
+    if (!event.deltaY || !this.layout || !this.items.length) return;
+    let now = Number(event.timeStamp) || 0;
+    let gesture = this.zoomGesture;
+    // One gesture keeps one card's row under the pointer. Re-anchoring on every
+    // event would pick a neighbour after each column change and drift through the list.
+    if (!gesture || now - gesture.time > 400 || now < gesture.time
+      || Math.abs(event.clientX - gesture.x) + Math.abs(event.clientY - gesture.y) > 12
+      || !this.cards.has(gesture.anchor.id)) {
+      let rect = this.viewport.getBoundingClientRect();
+      let anchor = this.captureAnchorAt(event.clientX - rect.left, event.clientY - rect.top);
+      if (!anchor) return;
+      // Sizes are whole pixels; the exact value accumulates small pinch steps.
+      gesture = this.zoomGesture = { anchor, x: event.clientX, y: event.clientY, size: this.size };
+    }
+    gesture.time = now;
+    if (Math.round(gesture.size) !== this.size) gesture.size = this.size;
+    gesture.size = LibraryGridModel.clampSize(gesture.size
+      * LibraryGridModel.zoomFactor(event.deltaY, event.deltaMode, event.ctrlKey));
+    this.setSize(gesture.size, { ...gesture.anchor });
+  }
+
+  setCaptions(value) {
+    value = !!value;
+    if (value === this.captions) return;
+    if (!this.pendingAnchor) this.pendingAnchor = this.captureAnchor();
+    this.captions = value;
+    Zotero.Prefs.set("libraryIconView.showTitles", value);
+    this.applyCaptions();
+    this.scheduleRender({ animate: true });
+  }
+
+  applyCaptions() {
+    this.root.setAttribute("data-captions", String(!!this.captions));
+    this.captionButton.setAttribute("aria-pressed", String(!!this.captions));
+    let label = this.captions ? "Hide titles" : "Show titles";
+    this.captionButton.setAttribute("aria-label", label);
+    this.captionButton.title = label;
   }
 
   toggle() {
@@ -205,22 +284,8 @@ var LibraryIconView = class {
     let label = this.enabled ? "Switch to list view" : "Switch to icon view";
     this.button.setAttribute("aria-label", label);
     this.button.title = label;
-    let svg = this.doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-    for (let [name, value] of Object.entries({ viewBox: "0 0 20 20", width: 18, height: 18,
-      "aria-hidden": "true", focusable: "false", fill: "none", stroke: "currentColor",
-      "stroke-width": 1.4, "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(name, value);
-    if (this.enabled) {
-      let path = this.doc.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", "M3 5h1M7 5h10M3 10h1M7 10h10M3 15h1M7 15h10");
-      svg.append(path);
-    }
-    else {
-      for (let [x, y] of [[3, 3], [11, 3], [3, 11], [11, 11]]) {
-        let rect = this.doc.createElementNS("http://www.w3.org/2000/svg", "rect");
-        for (let [name, value] of Object.entries({ x, y, width: 6, height: 6, rx: 1 })) rect.setAttribute(name, value);
-        svg.append(rect);
-      }
-    }
+    let svg = this.icon(this.enabled ? [["path", { d: "M3 5h1M7 5h10M3 10h1M7 10h10M3 15h1M7 15h10" }]]
+      : [[3, 3], [11, 3], [3, 11], [11, 11]].map(([x, y]) => ["rect", { x, y, width: 6, height: 6, rx: 1 }]));
     this.button.replaceChildren(svg);
   }
 
@@ -261,8 +326,11 @@ var LibraryIconView = class {
     // anchor and cards until the visible viewport has real geometry again.
     if (!width || !height) return;
     let scrollTop = this.viewport.scrollTop;
-    let layout = LibraryGridModel.layout(this.items.length, width, this.size, scrollTop, height);
-    let animate = this.animateNextRender && !this.window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let layout = LibraryGridModel.layout(this.items.length, width, this.size, scrollTop, height, this.captions);
+    // Measuring and animating several hundred small cards costs more than the
+    // transition is worth; a dense grid reflows directly.
+    let animate = this.animateNextRender && this.cards.size <= 160
+      && !this.window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.animateNextRender = false;
     let before = animate ? new Map([...this.cards].map(([id, card]) => [id, card.getBoundingClientRect()])) : null;
     if (this.pendingAnchor) {
@@ -274,7 +342,7 @@ var LibraryIconView = class {
     }
     if (this.canvas.style.height !== `${layout.height}px`) this.canvas.style.height = `${layout.height}px`;
     if (Math.abs(this.viewport.scrollTop - scrollTop) > 0.5) this.viewport.scrollTop = scrollTop;
-    layout = this.layout = LibraryGridModel.layout(this.items.length, width, this.size, scrollTop, height);
+    layout = this.layout = LibraryGridModel.layout(this.items.length, width, this.size, scrollTop, height, this.captions);
     let signature = [layout.start, layout.end, layout.columns, layout.cellWidth,
       layout.rowHeight, layout.left, this.items.length, this.previewEpoch].join(":");
     if (signature === this.renderSignature) return;
@@ -372,17 +440,22 @@ var LibraryIconView = class {
   }
 
   createCard(item) {
-    let title = item.getDisplayTitle?.() || item.getField?.("title") || "Untitled";
-    let card = this.el("div", { class: "ziv-card", role: "option", tabindex: "-1", draggable: "true", "data-item-id": item.id, "aria-label": title, title });
+    let card = this.el("div", { class: "ziv-card", role: "option", tabindex: "-1", draggable: "true", "data-item-id": item.id });
     // FLIP coordinates require this origin even if Gecko retains an older stylesheet after a hot update.
     card.style.transformOrigin = "top left";
     let preview = this.el("div", { class: "ziv-preview", "aria-hidden": "true" });
     let placeholder = this.el("span", { class: "ziv-placeholder" });
-    placeholder.append(this.el("span", {}, "▤"), this.el("small", {}, "Loading preview…"));
+    // Without captions a missing preview shows the item's title instead of its
+    // status. The status stays last: loadThumbnail() updates lastChild.
+    card._placeholderTitle = this.el("span", { class: "ziv-placeholder-title" });
+    placeholder.append(this.el("span", { class: "ziv-placeholder-icon" }, "▤"), card._placeholderTitle,
+      this.el("small", {}, "Loading preview…"));
     preview.append(placeholder);
-    let creator = item.getField?.("firstCreator") || "";
-    let year = (item.getField?.("date") || "").match(/\d{4}/)?.[0] || "";
-    card.append(preview, this.el("span", { class: "ziv-title" }, title), this.el("span", { class: "ziv-meta" }, [creator, year].filter(Boolean).join(" · ")));
+    let caption = this.el("span", { class: "ziv-caption" });
+    card._title = this.el("span", { class: "ziv-title" });
+    card._meta = this.el("span", { class: "ziv-meta" });
+    caption.append(card._title, card._meta);
+    card.append(preview, caption);
     card.addEventListener("click", event => this.select(item.id, event));
     card.addEventListener("dblclick", event => this.open(item, event));
     card.addEventListener("dragstart", event => this.startDrag(event, item.id));
@@ -395,17 +468,25 @@ var LibraryIconView = class {
     card._itemID = item.id;
     card._preview = preview;
     card._placeholder = placeholder;
+    this.describeCard(card, item);
     return card;
   }
 
-  updateCard(card, item) {
+  describeCard(card, item) {
     let title = item.getDisplayTitle?.() || item.getField?.("title") || "Untitled";
-    card.setAttribute("aria-label", title);
-    card.title = title;
-    card.querySelector(".ziv-title").textContent = title;
     let creator = item.getField?.("firstCreator") || "";
     let year = (item.getField?.("date") || "").match(/\d{4}/)?.[0] || "";
-    card.querySelector(".ziv-meta").textContent = [creator, year].filter(Boolean).join(" · ");
+    let meta = [creator, year].filter(Boolean).join(" · ");
+    card.setAttribute("aria-label", title);
+    // The tooltip is the only caption when titles are hidden.
+    card.title = meta ? `${title}\n${meta}` : title;
+    card._title.textContent = title;
+    card._meta.textContent = meta;
+    card._placeholderTitle.textContent = title;
+  }
+
+  updateCard(card, item) {
+    this.describeCard(card, item);
     card._previewEpoch = this.previewEpoch;
     card._previewReady = false;
     card._previewPending = false;

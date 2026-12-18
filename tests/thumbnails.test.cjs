@@ -486,6 +486,34 @@ function diskFixture(t, options = {}) {
   return {state,png,create,attachment};
 }
 
+test('previews are requested and cached at up to 800 px, and the size is part of the cache key', async t => {
+  const { engine, state, attachment } = fixture(t);
+  await engine.get(attachment());
+  assert.equal(state.renderOptions.maxWidth, 800);
+  assert.equal(state.renderOptions.maxHeight, 800);
+  assert.ok(engine._pngDimensions(testPNG(800, 600)));
+  assert.ok(engine._pngDimensions(testPNG(566, 800)));
+  assert.equal(engine._pngDimensions(testPNG(801, 600)), null);
+  assert.equal(engine._pngDimensions(testPNG(600, 801)), null);
+  const disk = diskFixture(t);
+  const large = disk.create(), small = disk.create();
+  small.previewSize = 480;
+  assert.notEqual(large._diskPath('key'), small._diskPath('key'), 'earlier, smaller previews are never reused');
+});
+
+test('a dense grid can queue several hundred visible previews at once', async t => {
+  const { engine, state, attachment } = fixture(t, { maxConcurrentRenders: 1 });
+  state.hold = true;
+  const ids = Array.from({ length: 600 }, (_, index) => index + 1);
+  engine.setVisibleItems(ids);
+  const requests = ids.map(id => engine.get(attachment(id), { visibleOnly: true }));
+  while (!state.release) await new Promise(resolve => setImmediate(resolve));
+  state.hold = false;
+  state.release();
+  const results = await Promise.all(requests);
+  assert.ok(results.every(result => result?.src), 'no visible card is refused for lack of queue space');
+});
+
 test('persistent PNG cache survives engine recreation without invoking PDF rendering', async t => {
   const {state,create,attachment}=diskFixture(t);
   const first=create();const rendered=await first.get(attachment());

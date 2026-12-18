@@ -1,28 +1,56 @@
-#ziv-toggle { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; min-width: 24px; height: 24px; min-height: 24px; margin: 0 2px; padding: 3px; border: 0; border-radius: 4px; color: inherit; background: transparent; font: inherit; cursor: default; }
-#ziv-toggle:hover { background: var(--fill-quinary, #8882); }
-#ziv-toggle:active { background: var(--fill-quaternary, #8883); }
-#ziv-toggle:focus-visible { outline: 2px solid #397ac4; outline-offset: 1px; }
-#ziv-toggle svg { display: block; pointer-events: none; flex: none; }
-#ziv-root { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--material-background, #f6f7f9); color: var(--fill-primary, #222); font: 13px system-ui, sans-serif; z-index: 1; }
+#ziv-toggle, #ziv-captions { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; min-width: 24px; height: 24px; min-height: 24px; margin: 0 2px; padding: 3px; border: 0; border-radius: 4px; color: inherit; background: transparent; font: inherit; cursor: default; appearance: none; }
+#ziv-toggle:hover, #ziv-captions:hover { background: var(--fill-quinary, #8882); }
+#ziv-toggle:active, #ziv-captions:active { background: var(--fill-quarternary, #8883); }
+#ziv-toggle:focus-visible, #ziv-captions:focus-visible { outline: 2px solid var(--color-accent, var(--accent-blue, #4072e5)); outline-offset: 1px; }
+#ziv-toggle svg, #ziv-captions svg, .ziv-zoom svg { display: block; pointer-events: none; flex: none; }
+
+#ziv-root { --ziv-accent: var(--color-accent, var(--accent-blue, #4072e5)); --ziv-muted: var(--fill-secondary, #71757c); position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--material-background, #fff); color: var(--fill-primary, #222); font: 13px system-ui, sans-serif; z-index: 1; }
 #ziv-root[hidden] { display: none !important; }
-.ziv-header { box-sizing: border-box; display: flex; gap: 10px; align-items: center; height: 32px; min-height: 32px; padding: 0 12px; border-bottom: 1px solid var(--fill-quinary, #ddd); background: var(--material-toolbar, #fafafa); flex-shrink: 0; }
-#ziv-count { flex: 1; min-width: 0; font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ziv-header label { display: flex; align-items: center; gap: 6px; font-size: 11px; }
-.ziv-header input { width: 90px; height: 18px; margin: 0; accent-color: #3277cd; }
+
+.ziv-header { box-sizing: border-box; display: flex; gap: 8px; align-items: center; height: 32px; min-height: 32px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--fill-quinary, #ddd); background: var(--material-toolbar, #fafafa); flex-shrink: 0; }
+#ziv-count { flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ziv-muted); }
+#ziv-captions { margin: 0; color: var(--ziv-muted); }
+#ziv-captions[aria-pressed="true"] { background: var(--fill-quinary, #8882); color: inherit; }
+.ziv-zoom { display: flex; align-items: center; gap: 4px; color: var(--ziv-muted); }
+/* A quiet slider drawn the same way in light and dark themes. */
+.ziv-zoom input { appearance: none; width: 96px; height: 18px; margin: 0; padding: 0; border: 0; background: transparent; }
+.ziv-zoom input::-moz-range-track { height: 3px; border-radius: 2px; background: color-mix(in srgb, currentColor 30%, transparent); }
+.ziv-zoom input::-moz-range-progress { height: 3px; border-radius: 2px; background: color-mix(in srgb, currentColor 75%, transparent); }
+.ziv-zoom input::-moz-range-thumb { box-sizing: border-box; width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 .5px #00000059, 0 1px 2px #00000040; }
+.ziv-zoom input:focus-visible::-moz-range-thumb { outline: 2px solid var(--ziv-accent); outline-offset: 1px; }
+
 #ziv-viewport { flex: 1; min-height: 0; overflow: auto; position: relative; outline: none; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable; }
+#ziv-viewport[data-file-drop="true"] { box-shadow: inset 0 0 0 2px var(--ziv-accent); }
 #ziv-cards { position: relative; overflow-anchor: none; }
-.ziv-card { box-sizing: border-box; position: absolute; left: 0; top: 0; display: flex; flex-direction: column; padding: 8px; border: 2px solid transparent; border-radius: 9px; background: transparent; color: inherit; text-align: center; font: inherit; cursor: default; user-select: none; outline: none; transform-origin: top left; contain: layout style; }
-.ziv-card:hover { background: var(--fill-quinary, #e7eaf0); }
-.ziv-card[aria-selected="true"] { background: rgba(50,108,174,.15); border-color: #397ac4; }
-.ziv-card:focus-visible { outline: 2px solid #397ac4; outline-offset: 2px; }
-#ziv-viewport[data-file-drop="true"] { box-shadow: inset 0 0 0 2px #397ac4; }
-.ziv-card[data-file-drop="true"] { border-color: #397ac4; background: rgba(50,108,174,.15); }
-.ziv-preview { display: flex; align-items: center; justify-content: center; min-height: 0; width: 100%; flex: 1; margin-bottom: 8px; }
-.ziv-preview img { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 2px 7px #0003; background: white; border-radius: 2px; }
-.ziv-placeholder { width: 70%; height: 82%; border: 1px solid var(--fill-quaternary, #ccc); border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--fill-secondary, #667); background: var(--material-sidepane, #eceef2); font-size: 24px; }
-.ziv-placeholder small { font-size: 11px; padding: 0 4px; }
-.ziv-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 17px; height: 34px; flex-shrink: 0; font-weight: 550; overflow-wrap: anywhere; }
-.ziv-meta { display: block; font-size: 11px; line-height: 17px; height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .68; flex-shrink: 0; }
-.ziv-empty { padding: 64px 24px; text-align: center; opacity: .65; }
-.ziv-help { padding: 6px 12px; text-align: center; font-size: 10px; opacity: .65; border-top: 1px solid var(--fill-quinary, #ddd); }
-@media (prefers-color-scheme: dark) { #ziv-root { background: var(--material-background, #242529); color: var(--fill-primary, #eee); } .ziv-header { background: var(--material-toolbar, #292a2e); } .ziv-placeholder { background: #303238; color: #bbb; border-color: #555; } }
+
+/* A card has no frame of its own: the selection is a ring around the preview. */
+.ziv-card { box-sizing: border-box; position: absolute; left: 0; top: 0; display: flex; flex-direction: column; padding: 6px; border-radius: 8px; background: transparent; color: inherit; text-align: center; font: inherit; cursor: default; user-select: none; outline: none; transform-origin: top left; contain: layout style; }
+.ziv-card[data-file-drop="true"] { background: color-mix(in srgb, var(--ziv-accent) 14%, transparent); box-shadow: inset 0 0 0 2px var(--ziv-accent); }
+.ziv-preview { display: flex; align-items: flex-end; justify-content: center; min-height: 0; width: 100%; flex: 1; }
+.ziv-preview > * { outline: 0 solid transparent; outline-offset: 1px; }
+.ziv-preview img { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; background: white; border-radius: 3px; box-shadow: 0 0 0 .5px #00000024, 0 1px 2px #0000001a, 0 3px 8px #00000014; }
+.ziv-card:focus-visible .ziv-preview > * { outline: 2px solid color-mix(in srgb, var(--ziv-accent) 55%, transparent); }
+.ziv-card[aria-selected="true"] .ziv-preview > * { outline: 3px solid var(--ziv-accent); }
+
+/* A size container: the title inside scales with the tile, down to a contact sheet. */
+.ziv-placeholder { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; max-width: 100%; aspect-ratio: 3 / 4; padding: 6px; border-radius: 3px; overflow: hidden; container-type: size; color: var(--ziv-muted); background: var(--fill-quinary, #8881); }
+.ziv-placeholder-icon { font-size: 22px; line-height: 1; }
+.ziv-placeholder small { font-size: 10px; line-height: 13px; }
+.ziv-placeholder-title { display: none; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: clamp(8px, 9cqw, 12px); line-height: 1.25; font-weight: 500; overflow-wrap: anywhere; }
+
+/* The caption has a fixed height so rows stay uniform; a short title keeps its
+   metadata directly beneath it and leaves the spare line at the bottom. */
+.ziv-caption { display: flex; flex-direction: column; align-items: center; flex: none; min-width: 0; height: 47px; margin-top: 6px; }
+.ziv-title { box-sizing: border-box; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: none; max-width: 100%; padding: 0 5px; border-radius: 4px; font-size: 12px; line-height: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.ziv-meta { flex: none; max-width: 100%; margin-top: 1px; font-size: 11px; line-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ziv-muted); }
+.ziv-card[aria-selected="true"] .ziv-title { background: var(--ziv-accent); color: #fff; }
+
+/* Titles hidden: bare previews centred in square cells. */
+#ziv-root[data-captions="false"] .ziv-card { padding: 0; border-radius: 4px; }
+#ziv-root[data-captions="false"] .ziv-preview { align-items: center; }
+#ziv-root[data-captions="false"] .ziv-caption, #ziv-root[data-captions="false"] .ziv-help, #ziv-root[data-captions="false"] .ziv-placeholder-icon, #ziv-root[data-captions="false"] .ziv-placeholder small { display: none; }
+#ziv-root[data-captions="false"] .ziv-placeholder-title { display: -webkit-box; }
+
+.ziv-empty { padding: 64px 24px; text-align: center; color: var(--ziv-muted); }
+.ziv-help { padding: 5px 12px; text-align: center; font-size: 10px; color: var(--ziv-muted); border-top: 1px solid var(--fill-quinary, #ddd); }
+@media (prefers-color-scheme: dark) { #ziv-root { --ziv-muted: var(--fill-secondary, #a4a7ad); background: var(--material-background, #242529); color: var(--fill-primary, #eee); } .ziv-header { background: var(--material-toolbar, #292a2e); } .ziv-preview img { box-shadow: 0 0 0 .5px #ffffff26, 0 1px 3px #00000066; } }

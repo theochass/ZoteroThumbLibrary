@@ -35,7 +35,7 @@ function fixture({ operation } = {}) {
     logError: error => calls.errors.push(error),
   };
   const scope = vm.createContext({ Zotero });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../grid.js"), "utf8"), scope);
+  for (const file of ["model.js", "grid.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "../" + file), "utf8"), scope);
   const grid = Object.create(scope.LibraryIconView.prototype);
   const nativeIDs = [11, 22];
   const binding = { addListener() {}, removeListener() {} };
