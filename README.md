@@ -1,5 +1,7 @@
 # ZoteroThumbLibrary
 
+**English** · [Français](README.fr.md)
+
 A macOS Zotero plugin that replaces the library table with a scrollable grid of first-page PDF thumbnails, EPUB covers, and local image previews. Use the compact view button in the library toolbar to switch between the grid and list.
 
 > **Modified version.** This repository is a fork of [gchapron/ZoteroThumbLibrary](https://github.com/gchapron/ZoteroThumbLibrary), based on its version 0.1.10. Version 0.2.0, dated 18 December 2026, adds a titles toggle, pinch and scroll zoom, sharper previews, and a lighter grid style. The modifications are listed under [Changes in this fork](#changes-in-this-fork). The original work and this version are both licensed under AGPL-3.0-or-later.
@@ -61,7 +63,7 @@ The plugin uses internal Zotero interfaces and permits installation on Zotero 9.
 
 ## Changes in this fork
 
-Version 0.2.0 modifies version 0.1.10 of the original plugin. All modifications were made on 18 December 2026; the Git history shows them as changes on top of the upstream `v0.1.10` commit.
+Version 0.2.0 modifies version 0.1.10 of the original plugin. All modifications to the plugin were made on 18 December 2026; the Git history shows them as changes on top of the upstream `v0.1.10` commit.
 
 - **Titles toggle.** A button in the grid's toolbar hides titles and metadata. The layout switches to square cells with a 12-pixel gap, the hint bar is hidden, and an item without a preview shows its title on its placeholder. The choice is stored in the new preference `extensions.zotero.libraryIconView.showTitles`.
 - **Gesture zoom.** A trackpad pinch, or scrolling with ⌘ or Ctrl held, resizes the cells and keeps the row under the pointer in place, including across column changes. Zoom steps are proportional, so a gesture feels the same at every size. The size range is 80–400 pixels instead of 120–260, and the slider follows the gestures.
@@ -70,6 +72,8 @@ Version 0.2.0 modifies version 0.1.10 of the original plugin. All modifications 
 - **Dense grids.** The preview queue accepts several hundred visible cards at once, which small cells on a large window can reach, and a grid of more than 160 mounted cards reflows without per-card animation.
 
 Changed files: `grid.js`, `grid.css`, `model.js`, `thumbnails.js`, `prefs.js`, `manifest.json`, this README, and the tests under `tests/`. The original 0.1.10 appearance is shown in [docs/images/ZoteroThumbLibrary.png](docs/images/ZoteroThumbLibrary.png).
+
+A French translation of this document, [README.fr.md](README.fr.md), was added on 21 December 2026; the plugin itself did not change on that date.
 
 The interface text remains in English. A physical trackpad pinch was not part of the automated checks: they sent the grid the Ctrl+wheel events that Zotero's engine produces for a pinch.
 
