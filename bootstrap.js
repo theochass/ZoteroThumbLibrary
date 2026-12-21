@@ -7,7 +7,7 @@ async function startup({ rootURI, version }) {
       ["content", "library-icon-view", ""]
     ]);
   scope = { Zotero, Services, ChromeUtils, Components, IOUtils, PathUtils, rootURI, version };
-  for (let file of ["epub-cover.js", "thumbnails.js", "model.js", "grid.js"]) {
+  for (let file of ["epub-cover.js", "thumbnails.js", "model.js", "strings.js", "grid.js"]) {
     Services.scriptloader.loadSubScript(rootURI + file, scope);
   }
   for (let window of Zotero.getMainWindows()) await onMainWindowLoad({ window });

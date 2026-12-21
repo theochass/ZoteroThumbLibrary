@@ -100,3 +100,90 @@ test('a pointer outside the rows anchors the nearest card and row edge', () => {
   assert.equal(model.captureAnchorAt(layout, 0, 0, 10, 10), null);
   assert.equal(model.captureAnchorAt(null, 0, 10, 10, 10), null);
 });
+
+test('the cache limit keeps a usable value within its bounds and replaces an unusable one by the default', () => {
+  assert.equal(model.clampCacheLimit(2000), 2000);
+  assert.equal(model.clampCacheLimit(5000.9), 5000);
+  assert.equal(model.clampCacheLimit('750'), 750);
+  assert.equal(model.clampCacheLimit(3), model.minCacheLimit);
+  assert.equal(model.clampCacheLimit(999999), model.maxCacheLimit);
+  for (const value of [0, -50, NaN, undefined, null, 'many', Infinity]) {
+    assert.equal(model.clampCacheLimit(value), model.defaultCacheLimit, String(value));
+  }
+  assert.deepEqual([model.minCacheLimit, model.defaultCacheLimit, model.maxCacheLimit], [100, 2000, 20000]);
+});
+
+test('preview pages are whole numbers from one, capped by a known page count, and only later pages are stored', () => {
+  assert.equal(model.clampPage(3), 3);
+  assert.equal(model.clampPage(3.9), 3);
+  assert.equal(model.clampPage('7'), 7);
+  for (const value of [0, -2, NaN, undefined, 'x']) assert.equal(model.clampPage(value), 1, String(value));
+  assert.equal(model.clampPage(99, 12), 12);
+  assert.equal(model.clampPage(99, undefined), 99, 'an unknown page count does not cap the page');
+  assert.equal(model.clampPage(99, null), 99);
+  assert.deepEqual(model.parsePages('{"1/ABCD2345":3,"2/WXYZ6789":1,"1/QRST2345":"4","1/BAD":"x"}'),
+    { '1/ABCD2345': 3, '1/QRST2345': 4 });
+  for (const text of [undefined, '', 'not json', '[1,2]', '3', 'null']) assert.deepEqual(model.parsePages(text), {}, String(text));
+  const pages = { '1/ABCD2345': 3 };
+  assert.deepEqual(model.withPage(pages, '1/EFGH2345', 2), { '1/ABCD2345': 3, '1/EFGH2345': 2 });
+  assert.deepEqual(model.withPage(pages, '1/ABCD2345', 1), {}, 'the first page is the default and is not stored');
+  assert.deepEqual(pages, { '1/ABCD2345': 3 }, 'the stored pages are not modified in place');
+});
+
+test('sort choices are the visible columns, then common fields of hidden columns and the field in use', () => {
+  const columns = [
+    { dataKey: 'title' }, { dataKey: 'firstCreator' }, { dataKey: 'hasAttachment' },
+    { dataKey: 'date', hidden: true }, { dataKey: 'dateAdded', hidden: true }, { dataKey: 'dateModified', hidden: true },
+    { dataKey: 'itemType', hidden: true }, { dataKey: 'publisher', hidden: true }, { dataKey: 'rights', hidden: true },
+    { dataKey: 'feedOnly', hidden: true, disabled: true }
+  ];
+  assert.deepEqual(model.sortFields(columns, 'title'),
+    ['title', 'firstCreator', 'hasAttachment', 'date', 'dateAdded', 'dateModified', 'itemType']);
+  assert.deepEqual(model.sortFields(columns, 'publisher').at(-1), 'publisher', 'a hidden field in use is still offered');
+  assert.ok(!model.sortFields(columns, 'feedOnly').includes('feedOnly'), 'a column disabled in this view is not');
+  const reordered = [{ dataKey: 'dateAdded' }, { dataKey: 'title' }, { dataKey: 'firstCreator', hidden: true }];
+  assert.deepEqual(model.sortFields(reordered, 'dateAdded'), ['dateAdded', 'title', 'firstCreator']);
+  assert.deepEqual(model.sortFields(undefined, 'title'), []);
+});
+
+test('a note card shows the plain text of the note, one line per block, cut when long', () => {
+  const html = '<div data-schema-version="9"><h1>Reading&nbsp;notes</h1><p>Rivers <b>that</b> do not exist<br>still need names.</p>'
+    + '<ul><li>Quiet Meander &amp; tributaries</li><li>&ldquo;Glass&rdquo; &#233;t&#xe9; &lt;b&gt;</li></ul>'
+    + '<style>p { color: red }</style><script>alert(1)</script></div>';
+  assert.equal(model.noteText(html),
+    'Reading notes\nRivers that do not exist\nstill need names.\nQuiet Meander & tributaries\n&ldquo;Glass&rdquo; été <b>');
+  assert.equal(model.noteText(''), '');
+  assert.equal(model.noteText(undefined), '');
+  assert.equal(model.noteText('<p>   </p><p></p>'), '');
+  const long = model.noteText('<p>' + 'word '.repeat(400) + '</p>');
+  assert.equal(Array.from(long).length, 600);
+  assert.ok(long.endsWith('…'));
+  assert.equal(model.noteText('<p>😀😀😀😀</p>', 2), '😀😀…', 'a cut never splits a character');
+});
+
+test('a file without a preview is named by what it is, and the reason by why it has none', () => {
+  const kind = status => model.fileKind(status);
+  assert.deepEqual(kind({ mime: 'application/pdf', filename: 'a.pdf' }), { key: 'kindPDF' });
+  assert.deepEqual(kind({ mime: 'application/epub+zip' }), { key: 'kindEPUB' });
+  assert.deepEqual(kind({ mime: 'image/jpeg', filename: 'a.jpg' }), { key: 'kindImage' });
+  assert.deepEqual(kind({ mime: 'text/html', filename: 'page.html', snapshot: true }), { key: 'kindSnapshot' });
+  assert.deepEqual(kind({ mime: 'text/html', filename: 'page.html' }), { key: 'kindFileType', value: 'HTML' });
+  assert.deepEqual(kind({ mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), { key: 'kindOffice' });
+  assert.deepEqual(kind({ mime: 'application/msword' }), { key: 'kindOffice' });
+  assert.deepEqual(kind({ mime: 'application/vnd.oasis.opendocument.text' }), { key: 'kindOffice' });
+  assert.deepEqual(kind({ mime: 'application/octet-stream', filename: 'slides.pptx' }), { key: 'kindOffice' });
+  assert.deepEqual(kind({ mime: 'text/csv', filename: 'data.csv' }), { key: 'kindFileType', value: 'CSV' });
+  assert.deepEqual(kind({ mime: 'application/octet-stream', filename: 'README' }), { key: 'kindFile' });
+  assert.deepEqual(kind(), { key: 'kindFile' });
+  const reasons = { noAttachment: 'reasonNoAttachment', link: 'reasonLink', unsupported: 'reasonUnsupported',
+    missing: 'reasonMissing', empty: 'reasonEmpty', tooLarge: 'reasonTooLarge', encrypted: 'reasonEncrypted',
+    damaged: 'reasonDamaged', noCover: 'reasonNoCover', failed: 'reasonFailed' };
+  for (const [reason, key] of Object.entries(reasons)) assert.equal(model.reasonKey({ reason, mime: 'text/csv' }), key);
+  assert.equal(model.reasonKey({ reason: 'unsupported', mime: 'text/html', snapshot: true }), 'reasonSnapshot');
+  assert.equal(model.reasonKey({ reason: 'unsupported', mime: 'application/xhtml+xml' }), 'reasonSnapshot');
+  assert.equal(model.reasonKey({ reason: 'missing', mime: 'text/html', snapshot: true }), 'reasonMissing');
+  for (const status of [{}, undefined, { reason: null }, { reason: 'notFile' }]) assert.equal(model.reasonKey(status), 'noPreview');
+  const strings = require('../strings.js');
+  for (const key of [...Object.values(reasons), 'reasonSnapshot', 'noPreview', 'kindPDF', 'kindEPUB', 'kindImage',
+    'kindSnapshot', 'kindOffice', 'kindFileType', 'kindFile']) assert.ok(key in strings.en, key);
+});

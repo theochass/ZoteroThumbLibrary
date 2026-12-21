@@ -120,7 +120,7 @@ async function localPDFSource(path, size, onError) {
   return { range, rangeChunkSize: PDF_RANGE_CHUNK_SIZE, disableStream: true, disableAutoFetch: true };
 }
 
-async function renderPDF({ bytes, path, size }, maxWidth, maxHeight) {
+async function renderPDF({ bytes, path, size, page }, maxWidth, maxHeight) {
   let canvas;
   let task;
   let rejectRead;
@@ -156,20 +156,32 @@ async function renderPDF({ bytes, path, size }, maxWidth, maxHeight) {
     return await Promise.race([readFailure, (async () => {
       // Password-protected files produce a placeholder without asking for a password.
       const pdf = await task.promise;
-      const page = await pdf.getPage(1);
-      const original = page.getViewport({ scale: 1 });
+      // The first page unless another was chosen; past the end, the last page.
+      const pages = Number.isInteger(pdf.numPages) && pdf.numPages > 0 ? pdf.numPages : null;
+      const number = Math.max(1, Math.min(pages ?? Infinity, Math.floor(Number(page)) || 1));
+      const pdfPage = await pdf.getPage(number);
+      const original = pdfPage.getViewport({ scale: 1 });
       const scale = Math.min(maxWidth / original.width, maxHeight / original.height);
-      const viewport = page.getViewport({ scale });
+      const viewport = pdfPage.getViewport({ scale });
       canvas = canvasFor(viewport.width, viewport.height);
-      activeRenderTask = page.render({
+      activeRenderTask = pdfPage.render({
         canvasContext: canvas.getContext("2d", { alpha: false }),
         viewport,
         background: "rgb(255,255,255)",
         annotationMode: pdfjsLib.AnnotationMode.DISABLE
       });
       await activeRenderTask.promise;
-      return { src: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height };
+      return { src: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height,
+        page: number, pages };
     })()]);
+  }
+  catch (error) {
+    // Two outcomes the grid can explain on the card; anything else stays an error.
+    if (generation === renderGeneration) {
+      if (error?.name === "PasswordException") return { failure: "encrypted" };
+      if (error?.name === "InvalidPDFException") return { failure: "damaged" };
+    }
+    throw error;
   }
   finally {
     source.range?.abort();
@@ -193,7 +205,8 @@ async function renderImage(bytes, mime, maxWidth, maxHeight) {
   try {
     const image = new Image();
     image.src = url;
-    await image.decode();
+    try { await image.decode(); }
+    catch (_) { return { failure: "damaged" }; }
     if (!image.naturalWidth || !image.naturalHeight
       || image.naturalWidth * image.naturalHeight > 32 * 1024 * 1024) return null;
     const scale = Math.min(maxWidth / image.naturalWidth, maxHeight / image.naturalHeight, 1);
@@ -212,8 +225,10 @@ async function renderImage(bytes, mime, maxWidth, maxHeight) {
 
 window.LibraryThumbnailRenderer = {
   supportsLocalPDFRange,
-  async render({ bytes, path, size, mime, maxWidth = 360, maxHeight = 480 }) {
-    if (mime === "application/pdf") return renderPDF({ bytes, path, size }, maxWidth, maxHeight);
+  // Resolves to {src, width, height} (plus page and pages for a PDF), to
+  // {failure: "encrypted" | "damaged"} for a file that cannot be drawn, or to null.
+  async render({ bytes, path, size, mime, page = 1, maxWidth = 360, maxHeight = 480 }) {
+    if (mime === "application/pdf") return renderPDF({ bytes, path, size, page }, maxWidth, maxHeight);
     if (mime.startsWith("image/")) return renderImage(bytes, mime, maxWidth, maxHeight);
     return null;
   },

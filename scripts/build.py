@@ -14,6 +14,7 @@ RUNTIME_FILES = (
     "manifest.json",
     "model.js",
     "prefs.js",
+    "strings.js",
     "thumbnail-renderer.html",
     "thumbnail-renderer.js",
     "thumbnails.js",

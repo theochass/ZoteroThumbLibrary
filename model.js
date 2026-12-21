@@ -79,6 +79,93 @@ var LibraryGridModel = {
     else if (toggle && result.has(target)) result.delete(target);
     else result.add(target);
     return [...result];
+  },
+  // Number of previews kept on disk (the libraryIconView.cacheLimit preference).
+  // An unusable value is the default; a usable one is brought within the bounds.
+  minCacheLimit: 100, maxCacheLimit: 20000, defaultCacheLimit: 2000,
+  clampCacheLimit(value) {
+    value = Math.floor(Number(value));
+    if (!Number.isFinite(value) || value <= 0) return this.defaultCacheLimit;
+    return Math.max(this.minCacheLimit, Math.min(this.maxCacheLimit, value));
+  },
+  // A 1-based PDF page, at most the page count when it is known.
+  clampPage(value, pages) {
+    value = Math.floor(Number(value));
+    if (!Number.isFinite(value) || value < 1) value = 1;
+    return Number.isFinite(pages) && pages >= 1 ? Math.min(value, Math.floor(pages)) : value;
+  },
+  // Chosen preview pages, kept as JSON in a preference: {"libraryID/key": page}.
+  // The first page is the default and is never stored.
+  parsePages(text) {
+    let pages = {};
+    try {
+      let stored = JSON.parse(text || "{}");
+      if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+        for (let [key, page] of Object.entries(stored)) {
+          if (this.clampPage(page) > 1) pages[key] = this.clampPage(page);
+        }
+      }
+    }
+    catch (_) {}
+    return pages;
+  },
+  withPage(pages, key, page) {
+    let next = { ...pages };
+    page = this.clampPage(page);
+    if (page > 1) next[key] = page;
+    else delete next[key];
+    return next;
+  },
+  // Sort choices offered above the grid: the list's visible columns in their
+  // order, then common fields the list can sort by while their column is hidden,
+  // and the field currently in use.
+  commonSortFields: ["title", "firstCreator", "date", "dateAdded", "dateModified", "itemType"],
+  sortFields(columns, current) {
+    columns = (columns || []).filter(column => column?.dataKey && !column.disabled);
+    let keys = columns.filter(column => !column.hidden).map(column => column.dataKey);
+    for (let key of [...this.commonSortFields, current]) {
+      if (key && !keys.includes(key) && columns.some(column => column.dataKey === key)) keys.push(key);
+    }
+    return keys;
+  },
+  // Plain text of a note's HTML for its card, without a DOM: the end of a block
+  // is a line break, tags and entities are resolved, and a long note is cut.
+  noteText(html, limit = 600) {
+    let named = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
+    let text = String(html || "")
+      .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+      .replace(/<br\s*\/?>|<\/(?:p|div|h[1-6]|li|tr|blockquote|pre)\s*>/gi, "\n")
+      .replace(/<[^>]*>/g, "")
+      .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, name) => {
+        if (name[0] !== "#") return named[name.toLowerCase()] ?? match;
+        let code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+        try { return String.fromCodePoint(code); } catch (_) { return match; }
+      })
+      .replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{2,}/g, "\n").trim();
+    let characters = Array.from(text);
+    return characters.length > limit ? characters.slice(0, limit).join("").trimEnd() + "…" : text;
+  },
+  // What a file without a preview is: a key of the strings table and, for an
+  // ordinary file, its extension.
+  fileKind({ mime, filename, snapshot } = {}) {
+    mime = String(mime || "").toLowerCase();
+    let extension = (String(filename || "").match(/\.([A-Za-z0-9]{1,8})$/)?.[1] || "").toUpperCase();
+    if (mime === "application/pdf") return { key: "kindPDF" };
+    if (mime === "application/epub+zip") return { key: "kindEPUB" };
+    if (mime.startsWith("image/")) return { key: "kindImage" };
+    if (snapshot) return { key: "kindSnapshot" };
+    if (/^application\/(?:msword|rtf|vnd\.ms-|vnd\.openxmlformats-officedocument\.|vnd\.oasis\.opendocument\.)|^text\/rtf$/.test(mime)
+      || /^(?:DOCX?|XLSX?|PPTX?|OD[TSP]|RTF)$/.test(extension)) return { key: "kindOffice" };
+    return extension ? { key: "kindFileType", value: extension } : { key: "kindFile" };
+  },
+  // Why a card has no preview, as a key of the strings table. A web page is
+  // named as such: it is left out on purpose, not an unknown kind of file.
+  reasonKey({ reason, mime, snapshot } = {}) {
+    let html = snapshot || /^(?:text\/html|application\/xhtml\+xml)$/i.test(String(mime || ""));
+    return { noAttachment: "reasonNoAttachment", link: "reasonLink",
+      unsupported: html ? "reasonSnapshot" : "reasonUnsupported", missing: "reasonMissing",
+      empty: "reasonEmpty", tooLarge: "reasonTooLarge", encrypted: "reasonEncrypted",
+      damaged: "reasonDamaged", noCover: "reasonNoCover", failed: "reasonFailed" }[reason] || "noPreview";
   }
 };
 if (typeof module !== "undefined") module.exports = LibraryGridModel;

@@ -11,7 +11,7 @@ function fixture() {
   class Item { constructor(id) { this.id = id; } isEditable() { return true; } }
   const Zotero = { Item, DragDrop: {}, logError: error => { throw error; } };
   const scope = vm.createContext({ Zotero });
-  for (const file of ["model.js", "grid.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "../" + file), "utf8"), scope);
+  for (const file of ["model.js", "strings.js", "grid.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "../" + file), "utf8"), scope);
   const grid = Object.create(scope.LibraryIconView.prototype);
   const items = [new Item(11), new Item(22)];
   const view = {

@@ -1,14 +1,20 @@
 #ziv-toggle, #ziv-captions { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; min-width: 24px; height: 24px; min-height: 24px; margin: 0 2px; padding: 3px; border: 0; border-radius: 4px; color: inherit; background: transparent; font: inherit; cursor: default; appearance: none; }
-#ziv-toggle:hover, #ziv-captions:hover { background: var(--fill-quinary, #8882); }
-#ziv-toggle:active, #ziv-captions:active { background: var(--fill-quarternary, #8883); }
-#ziv-toggle:focus-visible, #ziv-captions:focus-visible { outline: 2px solid var(--color-accent, var(--accent-blue, #4072e5)); outline-offset: 1px; }
-#ziv-toggle svg, #ziv-captions svg, .ziv-zoom svg { display: block; pointer-events: none; flex: none; }
+#ziv-toggle:hover, #ziv-captions:hover, #ziv-sort:hover:not(:disabled) { background: var(--fill-quinary, #8882); }
+#ziv-toggle:active, #ziv-captions:active, #ziv-sort:active:not(:disabled) { background: var(--fill-quarternary, #8883); }
+#ziv-toggle:focus-visible, #ziv-captions:focus-visible, #ziv-sort:focus-visible { outline: 2px solid var(--color-accent, var(--accent-blue, #4072e5)); outline-offset: 1px; }
+#ziv-toggle svg, #ziv-captions svg, #ziv-sort svg, .ziv-zoom svg { display: block; pointer-events: none; flex: none; }
 
 #ziv-root { --ziv-accent: var(--color-accent, var(--accent-blue, #4072e5)); --ziv-muted: var(--fill-secondary, #71757c); position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--material-background, #fff); color: var(--fill-primary, #222); font: 13px system-ui, sans-serif; z-index: 1; }
 #ziv-root[hidden] { display: none !important; }
 
 .ziv-header { box-sizing: border-box; display: flex; gap: 8px; align-items: center; height: 32px; min-height: 32px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--fill-quinary, #ddd); background: var(--material-toolbar, #fafafa); flex-shrink: 0; }
 #ziv-count { flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ziv-muted); }
+/* The list's current sort field and direction; its menu changes that same sort. */
+#ziv-sort { box-sizing: border-box; display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; max-width: 200px; height: 24px; margin: 0; padding: 3px 6px; border: 0; border-radius: 4px; color: var(--ziv-muted); background: transparent; font: inherit; font-size: 12px; cursor: default; appearance: none; }
+#ziv-sort[hidden] { display: none; }
+#ziv-sort:disabled { opacity: .55; }
+.ziv-sort-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ziv-sort-arrow { display: flex; flex: none; }
 #ziv-captions { margin: 0; color: var(--ziv-muted); }
 #ziv-captions[aria-pressed="true"] { background: var(--fill-quinary, #8882); color: inherit; }
 .ziv-zoom { display: flex; align-items: center; gap: 4px; color: var(--ziv-muted); }
@@ -35,7 +41,17 @@
 /* A size container: the title inside scales with the tile, down to a contact sheet. */
 .ziv-placeholder { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; max-width: 100%; aspect-ratio: 3 / 4; padding: 6px; border-radius: 3px; overflow: hidden; container-type: size; color: var(--ziv-muted); background: var(--fill-quinary, #8881); }
 .ziv-placeholder-icon { font-size: 22px; line-height: 1; }
-.ziv-placeholder small { font-size: 10px; line-height: 13px; }
+.ziv-placeholder-kind { max-width: 100%; font-size: 11px; line-height: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ziv-placeholder-kind:empty { display: none; }
+.ziv-placeholder small { max-width: 100%; font-size: 10px; line-height: 13px; overflow-wrap: anywhere; }
+/* A small tile keeps its two lines of text and gives up the icon. */
+@container (max-height: 112px) { .ziv-placeholder-icon { display: none; } }
+/* A note is a sheet of its own text. */
+.ziv-placeholder-note { display: none; }
+.ziv-placeholder[data-kind="note"] { align-items: stretch; justify-content: flex-start; padding: 8px 9px; text-align: left; color: var(--fill-primary, #222); background: color-mix(in srgb, #f2c94c 14%, var(--material-background, #fff)); box-shadow: 0 0 0 .5px #00000024, 0 1px 2px #0000001a, 0 3px 8px #00000014; }
+.ziv-placeholder[data-kind="note"] > :not(.ziv-placeholder-note) { display: none !important; }
+.ziv-placeholder[data-kind="note"][data-empty="true"] .ziv-placeholder-note { color: var(--ziv-muted); font-style: italic; }
+.ziv-placeholder[data-kind="note"] .ziv-placeholder-note { display: block; min-height: 0; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; font-size: clamp(6px, 7.5cqw, 11px); line-height: 1.35; }
 .ziv-placeholder-title { display: none; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: clamp(8px, 9cqw, 12px); line-height: 1.25; font-weight: 500; overflow-wrap: anywhere; }
 
 /* The caption has a fixed height so rows stay uniform; a short title keeps its
@@ -50,6 +66,9 @@
 #ziv-root[data-captions="false"] .ziv-preview { align-items: center; }
 #ziv-root[data-captions="false"] .ziv-caption, #ziv-root[data-captions="false"] .ziv-help, #ziv-root[data-captions="false"] .ziv-placeholder-icon, #ziv-root[data-captions="false"] .ziv-placeholder small { display: none; }
 #ziv-root[data-captions="false"] .ziv-placeholder-title { display: -webkit-box; }
+/* Under its title, a bare tile names what it is once there is room for a second line. */
+#ziv-root[data-captions="false"] .ziv-placeholder-kind { display: none; font-weight: 400; font-size: 10px; }
+@container (min-height: 150px) { #ziv-root[data-captions="false"] .ziv-placeholder-kind:not(:empty) { display: block; } }
 
 .ziv-empty { padding: 64px 24px; text-align: center; color: var(--ziv-muted); }
 .ziv-help { padding: 5px 12px; text-align: center; font-size: 10px; color: var(--ziv-muted); border-top: 1px solid var(--fill-quinary, #ddd); }

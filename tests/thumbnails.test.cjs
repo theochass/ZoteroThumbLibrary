@@ -709,3 +709,152 @@ test('ready parent references follow attachment invalidation and memory-only fal
   engine.invalidate(1);
   assert.equal(engine.peek(parent), undefined);
 });
+
+// Replace the fake renderer's answer for the renderer documents created from now on.
+function rendererAnswers(engine, answer) {
+  const create = engine.window.document.createXULElement;
+  engine.window.document.createXULElement = (...args) => {
+    const element = create(...args);
+    element.contentWindow.wrappedJSObject.LibraryThumbnailRenderer.render = async options => answer(options);
+    return element;
+  };
+}
+
+test("status() says which file a card used and why it has no preview", async t => {
+  const { engine, state, attachment } = fixture(t);
+  const file = (id, extra = {}) => ({ ...attachment(id), attachmentFilename: `file${id}.pdf`, ...extra });
+  assert.equal(engine.status(1), undefined, "nothing is known before the first request");
+  await engine.get({ id: 50, isAttachment: () => false, isRegularItem: () => false });
+  assert.deepEqual({ ...engine.status(50) }, { reason: "notFile" });
+  await engine.get({ id: 51, isAttachment: () => false, isRegularItem: () => true, getBestAttachment: async () => false });
+  assert.deepEqual({ ...engine.status(51) }, { reason: "noAttachment" });
+  await engine.get(file(52, { isFileAttachment: () => false, attachmentContentType: "text/html" }));
+  assert.equal(engine.status(52).reason, "link");
+  await engine.get(file(53, { attachmentContentType: "text/html", attachmentFilename: "page.html", isSnapshotAttachment: () => true }));
+  assert.deepEqual({ ...engine.status(53) },
+    { reason: "unsupported", attachmentID: 53, mime: "text/html", filename: "page.html", snapshot: true });
+  await engine.get(file(54, { getFilePathAsync: async () => false }));
+  assert.equal(engine.status(54).reason, "missing");
+  state.size = 0;
+  await engine.get(file(55));
+  assert.equal(engine.status(55).reason, "empty");
+  state.size = 256 * 1024 * 1024 + 1;
+  await engine.get(file(56));
+  assert.equal(engine.status(56).reason, "tooLarge");
+  assert.equal(state.reads, 0, "none of these files was read");
+  state.size = 200;
+  const parent = { id: 60, isAttachment: () => false, isRegularItem: () => true, getBestAttachment: async () => file(57) };
+  assert.ok((await engine.get(parent)).src);
+  assert.deepEqual({ ...engine.status(60) }, { attachmentID: 57, mime: "application/pdf", filename: "file57.pdf",
+    snapshot: false, page: 1, reason: null, pages: undefined }, "a parent card reports the attachment it previews");
+  engine.invalidate(57);
+  assert.equal(engine.status(60), undefined, "invalidating the attachment forgets what its cards used");
+  engine.destroy();
+  assert.equal(engine.status(53), undefined);
+});
+
+test("a protected or damaged file is reported once, remembered, and not rendered again", async t => {
+  const { engine, attachment } = fixture(t);
+  let calls = 0;
+  rendererAnswers(engine, options => { calls++; return { failure: options.mime === "application/pdf" ? "encrypted" : "damaged" }; });
+  assert.equal(await engine.get(attachment(1)), null);
+  assert.equal(engine.status(1).reason, "encrypted");
+  assert.equal(engine.status(1).attachmentID, 1);
+  assert.equal(await engine.get(attachment(1)), null);
+  assert.equal(calls, 1, "the answer is kept for the unchanged file");
+  assert.equal(engine.status(1).reason, "encrypted");
+  assert.equal(await engine.get({ ...attachment(2), attachmentContentType: "image/png" }), null);
+  assert.equal(engine.status(2).reason, "damaged");
+  assert.ok(engine._renderers.some(lane => lane.browser), "the renderer document stays usable after such an answer");
+});
+
+test("an EPUB without a cover and a render without a result are labelled", async t => {
+  const epub = fixture(t, { epubExtract: async () => null });
+  assert.equal(await epub.engine.get({ ...epub.attachment(), attachmentContentType: "application/epub+zip" }), null);
+  assert.equal(epub.engine.status(1).reason, "noCover");
+  const other = fixture(t);
+  rendererAnswers(other.engine, () => null);
+  assert.equal(await other.engine.get({ ...other.attachment(3), attachmentContentType: "image/png" }), null);
+  assert.equal(other.engine.status(3).reason, "failed");
+  const broken = fixture(t);
+  rendererAnswers(broken.engine, () => { throw new Error("renderer crashed"); });
+  assert.equal(await broken.engine.get(broken.attachment(4)), null);
+  assert.equal(broken.engine.status(4).reason, "failed");
+});
+
+test("a chosen PDF page is rendered, is part of the cache key, and leaves the first page's key unchanged", async t => {
+  const pages = new Map();
+  const { engine, state, attachment } = fixture(t, { pageOf: item => pages.get(item.id) });
+  const first = await engine.get(attachment(1));
+  assert.equal(state.renderOptions.page, undefined, "the first page is requested as before");
+  const firstKey = engine._ready.get(1).key;
+  assert.equal(firstKey, "1|/tmp/thumbnail-test-1.pdf|200|1", "previews made before this option stay valid");
+  assert.equal(engine.status(1).page, 1);
+  pages.set(1, 3);
+  await engine.get(attachment(1));
+  assert.equal(state.renders, 2, "another page is another preview, never the cached first page");
+  assert.equal(state.renderOptions.page, 3);
+  assert.equal(engine._ready.get(1).key, firstKey + "|p3");
+  assert.equal(engine.status(1).page, 3);
+  await engine.get(attachment(1));
+  assert.equal(state.renders, 2, "the chosen page is cached like any preview");
+  pages.delete(1);
+  assert.equal((await engine.get(attachment(1))).src, first.src);
+  assert.equal(state.renders, 2, "going back to the first page reuses its preview");
+  for (const value of [0, -4, "x", NaN, 1.5, null]) {
+    pages.set(1, value);
+    await engine.get(attachment(1));
+    assert.equal(engine._ready.get(1).key, firstKey, `page ${value} is the first page`);
+  }
+  pages.set(2, 2);
+  await engine.get({ ...attachment(2), attachmentContentType: "image/png" });
+  assert.equal(engine._ready.get(2).key, "2|/tmp/thumbnail-test-2.pdf|200|1", "only PDFs have pages");
+  const throwing = fixture(t, { pageOf: () => { throw new Error("no pages"); } });
+  assert.ok((await throwing.engine.get(throwing.attachment(5))).src, "a failing page lookup falls back to the first page");
+});
+
+test("the renderer's page count is kept, and a page past the end is reported as the last page", async t => {
+  const { engine, attachment } = fixture(t, { pageOf: () => 50 });
+  let asked;
+  rendererAnswers(engine, options => { asked = options.page; return { src: "data:image/png;base64,abc", width: 12, height: 20, page: 12, pages: 12 }; });
+  assert.ok((await engine.get(attachment(1))).src);
+  assert.equal(asked, 50);
+  assert.equal(engine.status(1).page, 12);
+  assert.equal(engine.status(1).pages, 12);
+  await engine.get(attachment(1));
+  assert.equal(engine.status(1).page, 12, "a cached answer still reports the page that was drawn");
+});
+
+test('separate pages have separate disk-cache files and survive a restart', async t => {
+  let page = 1;
+  const { state, create, attachment } = diskFixture(t, { pageOf: () => page });
+  const first = create();
+  const one = await first.get(attachment());
+  page = 2;
+  const two = await first.get(attachment());
+  assert.equal(state.renders, 2);
+  assert.equal(state.files.size, 2);
+  assert.notEqual(one.src.split('?')[0], two.src.split('?')[0]);
+  first.destroy();
+  const second = create();
+  assert.equal((await second.get(attachment())).src.split('?')[0], two.src.split('?')[0]);
+  page = 1;
+  assert.equal((await second.get(attachment())).src.split('?')[0], one.src.split('?')[0]);
+  assert.equal(state.renders, 2, 'both pages come back from disk');
+});
+
+test('lowering the disk limit while running prunes the cache, and raising it does not', async t => {
+  const { state, create, attachment } = diskFixture(t);
+  const engine = create();
+  for (let id = 1; id <= 4; id++) { await engine.get(attachment(id)); state.files.forEach(file => { file.modified -= 10; }); }
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal(state.files.size, 4);
+  engine.setDiskLimit(5000);
+  assert.equal(engine.maxDiskEntries, 5000);
+  engine.setDiskLimit(2);
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  await engine._prunePromise;
+  assert.equal(state.files.size, 2, 'only the two most recently used previews remain');
+  assert.ok(state.files.has(engine._diskPath(engine._ready.get(4).key)));
+  assert.ok(state.files.has(engine._diskPath(engine._ready.get(3).key)));
+});

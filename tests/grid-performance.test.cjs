@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const model = require("../model.js");
+const strings = require("../strings.js");
 
 function fixture({ width = 900, height = 600, count = 1000, prefs = {} } = {}) {
   prefs = new Map(Object.entries(prefs));
@@ -19,7 +20,7 @@ function fixture({ width = 900, height = 600, count = 1000, prefs = {} } = {}) {
     setTimeout() { return 1; }, clearTimeout() {}, clearInterval() {},
     matchMedia() { return { matches: false }; }
   };
-  const scope = vm.createContext({ LibraryGridModel: model,
+  const scope = vm.createContext({ LibraryGridModel: model, LibraryIconStrings: strings,
     Zotero: { Prefs: { get: name => prefs.get(name), set: (name, value) => { prefs.set(name, value); } }, debug() {} },
     Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 } } },
     LibraryThumbnails: class { peek() {} destroy() {} setVisibleItems() { stats.visibleUpdates++; } }

@@ -359,3 +359,54 @@ test("invalid or oversized local PDF source sizes are rejected before I/O", asyn
   assert.equal(harness.workers.length, 0);
   harness.unload();
 });
+
+function pagedPDF(numPages, requested) {
+  return { numPages, getPage: async number => {
+    requested.push(number);
+    return { getViewport: ({ scale }) => ({ width: 600 * scale, height: 800 * scale }), render: () => ({ promise: Promise.resolve() }) };
+  } };
+}
+
+test("the chosen page of a PDF is drawn; a page past the end is the last one and anything else the first", async () => {
+  const harness = fixture();
+  const requested = [];
+  harness.pdfjsLib.getDocument = () => ({ promise: Promise.resolve(pagedPDF(5, requested)), async destroy() {} });
+  const render = page => harness.window.LibraryThumbnailRenderer.render({ bytes: new Uint8Array([1]), mime: "application/pdf",
+    ...(page === undefined ? {} : { page }) });
+  const first = await render();
+  assert.deepEqual({ page: first.page, pages: first.pages }, { page: 1, pages: 5 });
+  assert.equal((await render(3)).page, 3);
+  assert.equal((await render(99)).page, 5);
+  for (const page of [0, -2, "x", NaN, null]) assert.equal((await render(page)).page, 1, String(page));
+  assert.equal((await render(2.9)).page, 2);
+  assert.deepEqual(requested, [1, 3, 5, 1, 1, 1, 1, 1, 2]);
+  harness.unload();
+});
+
+test("a password-protected or unreadable PDF is an answer the grid can label; other errors still reject", async () => {
+  const harness = fixture();
+  let destroyed = 0;
+  const failing = name => () => ({
+    promise: Promise.reject(Object.assign(new Error("cannot open"), { name })), async destroy() { destroyed++; } });
+  const render = () => harness.window.LibraryThumbnailRenderer.render({ bytes: new Uint8Array([1]), mime: "application/pdf" });
+  harness.pdfjsLib.getDocument = failing("PasswordException");
+  assert.deepEqual({ ...(await render()) }, { failure: "encrypted" });
+  harness.pdfjsLib.getDocument = failing("InvalidPDFException");
+  assert.deepEqual({ ...(await render()) }, { failure: "damaged" });
+  assert.equal(destroyed, 2, "each document is still released");
+  assert.equal(harness.workers.length, 1, "and the worker is kept for the next file");
+  harness.pdfjsLib.getDocument = failing("UnknownErrorException");
+  await assert.rejects(render(), /cannot open/);
+  harness.unload();
+});
+
+test("an image that cannot be decoded is reported as damaged without drawing", async () => {
+  const harness = fixture();
+  const renderer = vm.runInNewContext(source + "\nwindow.LibraryThumbnailRenderer", { window: harness.window,
+    document: { createElement() { throw new Error("no canvas for an undecodable image"); } }, pdfjsLib: harness.pdfjsLib, Blob,
+    URL: { createObjectURL: () => "blob:broken", revokeObjectURL() {} },
+    Image: class { async decode() { throw new Error("EncodingError"); } },
+    Event: class { constructor(type) { this.type = type; } } });
+  assert.deepEqual({ ...(await renderer.render({ bytes: new Uint8Array([1]), mime: "image/png" })) }, { failure: "damaged" });
+  harness.unload();
+});
